@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D 台球 · 八球 / 九球</title>
+<style>
+:root{
+  --panel:rgba(16,20,26,.78); --line:rgba(255,255,255,.11); --text:#e8ecf1; --dim:#93a0af;
+  --accent:#f6b93b; --ok:#4ade80; --bad:#f87171;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0d11;color:var(--text);
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC","Hiragino Sans GB",system-ui,sans-serif;
+  -webkit-user-select:none;user-select:none}
+#stage{position:fixed;inset:0;width:100vw;height:100vh;display:block;cursor:crosshair;touch-action:none}
+#ui{position:fixed;inset:0;pointer-events:none}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 8px 30px rgba(0,0,0,.35)}
+
+/* 顶栏：双方信息 */
+#topbar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:stretch;gap:10px}
+.pcard{width:236px;padding:8px 14px 9px;display:flex;flex-direction:column;gap:4px;opacity:.7;transition:opacity .2s,border-color .2s}
+.pcard.active{opacity:1;border-color:var(--accent);box-shadow:0 0 0 1px rgba(246,185,59,.3),0 8px 30px rgba(0,0,0,.35)}
+.pname{font-weight:600;font-size:15px;display:flex;align-items:center;gap:8px}
+.pname .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.pcard.active .dot{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.pgroup{font-size:12px;color:var(--dim);min-height:16px}
+.pballs{display:flex;gap:4px;min-height:20px;flex-wrap:wrap}
+.ball{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:700;color:#111;
+  box-shadow:inset -2px -3px 5px rgba(0,0,0,.35),inset 2px 2px 4px rgba(255,255,255,.35)}
+.ball i{width:12px;height:12px;border-radius:50%;background:#fff;display:grid;place-items:center;font-style:normal;line-height:1}
+#mid{padding:8px 18px;text-align:center;min-width:150px;display:flex;flex-direction:column;justify-content:center}
+#modeName{font-size:12px;color:var(--dim);letter-spacing:.25em}
+#turnInfo{font-size:15px;font-weight:600;margin-top:3px;white-space:nowrap}
+
+/* 工具按钮 */
+#tools{position:absolute;top:12px;right:12px;display:flex;gap:6px}
+#tools button{pointer-events:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);
+  border-radius:10px;padding:7px 12px;font-size:13px;cursor:pointer;font-family:inherit}
+#tools button:hover{border-color:var(--accent)}
+
+/* 底部：杆法 + 力度 */
+#bottom{position:absolute;left:0;right:0;bottom:14px;display:flex;justify-content:center;align-items:flex-end;gap:12px}
+#bottom .panel{pointer-events:auto}
+#cuePanel{display:flex;gap:12px;padding:10px 14px 10px 10px;align-items:center}
+#tipCanvas{width:96px;height:96px;cursor:pointer;touch-action:none;display:block}
+.col{display:flex;flex-direction:column;gap:7px}
+.row{display:flex;align-items:center;gap:8px;font-size:13px}
+.lbl{color:var(--dim);font-size:12px;min-width:28px}
+#tipText{font-weight:600;white-space:nowrap}
+#elevText{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:118px;accent-color:var(--accent)}
+.small{font-size:11px;color:var(--dim)}
+#powerPanel{padding:10px 16px;width:380px;display:flex;flex-direction:column;gap:7px}
+#powerRow{display:flex;align-items:center;gap:10px}
+#powerBar{flex:1;height:14px;border-radius:7px;background:rgba(255,255,255,.09);overflow:hidden}
+#powerFill{height:100%;width:0;border-radius:7px;background:linear-gradient(90deg,#4ade80,#facc15 60%,#ef4444)}
+#powerText{width:44px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+#hint{font-size:12px;color:var(--dim);text-align:center;min-height:16px}
+
+/* 提示条 */
+#toast{position:absolute;top:96px;left:50%;transform:translate(-50%,-8px);padding:9px 20px;border-radius:999px;
+  font-size:15px;font-weight:600;background:rgba(16,20,26,.92);border:1px solid var(--line);
+  opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast.foul{border-color:var(--bad);color:#fecaca}
+#toast.ok{border-color:var(--ok)}
+
+/* 弹层 */
+.overlay{position:absolute;inset:0;display:grid;place-items:center;background:rgba(6,8,11,.6);
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);pointer-events:auto}
+.overlay.hidden{display:none}
+.card{width:min(440px,92vw);padding:26px 28px;border-radius:18px;background:rgba(18,22,29,.97);
+  border:1px solid var(--line);box-shadow:0 20px 60px rgba(0,0,0,.5);max-height:92vh;overflow:auto}
+.card.wide{width:min(680px,94vw)}
+.card h1{margin:0 0 4px;font-size:28px;letter-spacing:.06em}
+.card h2{margin:0 0 10px;font-size:20px}
+.card p{margin:6px 0;color:var(--dim);line-height:1.65;font-size:14px}
+.opt{display:flex;align-items:center;gap:12px;margin-top:14px}
+.opt label{width:72px;color:var(--dim);font-size:14px;flex:none}
+.seg{display:flex;flex:1;gap:6px}
+.seg button{flex:1;padding:9px 0;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);
+  color:var(--text);font-size:14px;cursor:pointer;font-family:inherit}
+.seg button.on{background:var(--accent);color:#1a1305;border-color:transparent;font-weight:600}
+button.primary{width:100%;margin-top:22px;padding:12px;border-radius:12px;border:0;background:var(--accent);
+  color:#1a1305;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit}
+button.ghost{width:100%;margin-top:10px;padding:10px;border-radius:12px;border:1px solid var(--line);
+  background:transparent;color:var(--text);font-size:14px;cursor:pointer;font-family:inherit}
+button.ghost.hidden{display:none}
+.foot{margin-top:16px;font-size:12px;color:var(--dim);line-height:1.8}
+kbd{display:inline-block;padding:0 6px;border-radius:5px;border:1px solid var(--line);
+  background:rgba(255,255,255,.07);font-family:inherit;font-size:11px;line-height:18px}
+table.keys{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 14px}
+table.keys td{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.07);vertical-align:top;line-height:1.5}
+table.keys td:first-child{white-space:nowrap;width:170px;color:var(--accent)}
+table.keys td:last-child{color:var(--dim)}
+h3{margin:16px 0 4px;font-size:15px}
+/* 窄窗口：压缩顶栏与底部面板，避免互相遮挡 */
+@media (max-width:1180px){
+  .pcard{width:190px}
+  #mid{min-width:118px;padding:8px 10px}
+  #powerPanel{width:300px}
+  #bottom{gap:8px}
+  .small{display:none}
+}
+@media (max-width:920px){
+  #tools{top:auto;bottom:132px;right:10px;flex-direction:column}
+  #bottom{flex-direction:column;align-items:center}
+  #powerPanel{width:min(380px,92vw)}
+  .pcard{width:150px}
+  #topbar{gap:6px}
+  #mid{min-width:96px}
+}
+#fatal{position:fixed;inset:0;display:none;place-items:center;background:#0b0d11;color:#fecaca;font-size:16px;padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="ui">
+  <div id="topbar">
+    <div class="pcard panel" id="p0">
+      <div class="pname"><span class="dot"></span><span class="nm"></span></div>
+      <div class="pgroup"></div>
+      <div class="pballs"></div>
+    </div>
+    <div class="panel" id="mid">
+      <div id="modeName">八球</div>
+      <div id="turnInfo">—</div>
+    </div>
+    <div class="pcard panel" id="p1">
+      <div class="pname"><span class="dot"></span><span class="nm"></span></div>
+      <div class="pgroup"></div>
+      <div class="pballs"></div>
+    </div>
+  </div>
+
+  <div id="tools">
+    <button id="btnView" title="切换俯视 / 斜视（V）">视角</button>
+    <button id="btnHelp" title="操作与规则（H）">帮助</button>
+    <button id="btnMute" title="音效开关（M）">音效：开</button>
+    <button id="btnMenu" title="返回菜单（Esc）">菜单</button>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="bottom">
+    <div class="panel" id="cuePanel">
+      <canvas id="tipCanvas"></canvas>
+      <div class="col">
+        <div class="row"><span class="lbl">杆法</span><span id="tipText">中杆</span></div>
+        <div class="row"><span class="lbl">抬杆</span><input id="elev" type="range" min="0" max="75" step="1" value="0"><span id="elevText">0°</span></div>
+        <div class="row small"><kbd>W</kbd><kbd>S</kbd> 高低杆　<kbd>A</kbd><kbd>D</kbd> 加塞　<kbd>C</kbd> 回中　<kbd>Q</kbd><kbd>E</kbd> 抬杆</div>
+      </div>
+    </div>
+    <div class="panel" id="powerPanel">
+      <div id="powerRow">
+        <span class="lbl">力度</span>
+        <div id="powerBar"><div id="powerFill"></div></div>
+        <span id="powerText">0%</span>
+      </div>
+      <div id="hint"></div>
+    </div>
+  </div>
+
+  <!-- 开始菜单 -->
+  <div id="menu" class="overlay">
+    <div class="card">
+      <h1>3D 台球</h1>
+      <p>真实物理：低杆回缩、高杆跟进、中杆定杆、左右加塞、抬杆跳球与扎杆。</p>
+      <div class="opt"><label>玩法</label>
+        <div class="seg" data-key="mode"><button data-v="8ball" class="on">八球</button><button data-v="9ball">九球</button></div>
+      </div>
+      <div class="opt"><label>对战</label>
+        <div class="seg" data-key="vs"><button data-v="ai" class="on">人机对战</button><button data-v="2p">双人同屏</button></div>
+      </div>
+      <div class="opt" id="levelRow"><label>电脑难度</label>
+        <div class="seg" data-key="level"><button data-v="easy">简单</button><button data-v="medium" class="on">中等</button><button data-v="hard">困难</button></div>
+      </div>
+      <button id="btnStart" class="primary">开始比赛</button>
+      <button id="btnResume" class="ghost hidden">继续当前对局</button>
+      <div class="foot">
+        移动鼠标瞄准 · 按住左键向后拖动蓄力，松开击球（或按住 <kbd>空格</kbd>）<br>
+        右键拖动转视角 · 滚轮缩放 · 中键平移 · <kbd>V</kbd> 俯视 / 斜视 · <kbd>H</kbd> 帮助
+      </div>
+    </div>
+  </div>
+
+  <!-- 结算 -->
+  <div id="result" class="overlay hidden">
+    <div class="card">
+      <h2 id="resTitle"></h2>
+      <p id="resReason"></p>
+      <button id="btnAgain" class="primary">再来一局</button>
+      <button id="btnBack" class="ghost">返回菜单</button>
+    </div>
+  </div>
+
+  <!-- 帮助 -->
+  <div id="help" class="overlay hidden">
+    <div class="card wide">
+      <h2>操作与规则</h2>
+      <table class="keys">
+        <tr><td>移动鼠标</td><td>瞄准：母球朝鼠标所指的位置击出</td></tr>
+        <tr><td>按住左键向后拖动</td><td>蓄力，拖得越远力度越大；松开击球。蓄力时按右键或 <kbd>Esc</kbd> 取消</td></tr>
+        <tr><td>按住 <kbd>空格</kbd></td><td>另一种蓄力方式：力度随时间上升，松开击球</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd>（加 <kbd>Shift</kbd> 更细）</td><td>微调瞄准角度</td></tr>
+        <tr><td>左下角白球 / <kbd>W</kbd><kbd>S</kbd><kbd>A</kbd><kbd>D</kbd> <kbd>C</kbd></td><td>杆法：高低杆、左右加塞、回中</td></tr>
+        <tr><td>抬杆滑条 / <kbd>Q</kbd> <kbd>E</kbd></td><td>抬起杆尾：配合低杆可跳球，配合加塞可扎杆走弧线</td></tr>
+        <tr><td>右键拖动 / 滚轮 / 中键拖动</td><td>转动视角 / 缩放 / 平移</td></tr>
+        <tr><td><kbd>V</kbd> / <kbd>M</kbd> / <kbd>Esc</kbd></td><td>俯视与斜视切换 / 静音 / 菜单</td></tr>
+        <tr><td>自由球</td><td>移动鼠标摆放母球，单击确定</td></tr>
+      </table>
+      <h3>八球</h3>
+      <p>开球后先进哪一组（1–7 全色球或 9–15 花色球）就打哪一组。清完本组后打进 8 号球获胜。
+        母球落袋、空杆、先碰对方的球、碰球后没有球吃库，都算犯规，对手获得自由球。
+        本组没清完就打进 8 号球判负。</p>
+      <h3>九球</h3>
+      <p>每杆必须先碰台面上号码最小的球，打进 9 号球即获胜（可借球传进）。
+        连续三次犯规判负。</p>
+      <button id="btnHelpClose" class="primary">知道了</button>
+    </div>
+  </div>
+</div>
+
+<div id="fatal"></div>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>
