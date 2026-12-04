@@ -1,7 +1,7 @@
 // 场景、灯光、相机与视角控制（右键拖动环绕、滚轮缩放、中键平移、V 切换俯视 / 斜视）。
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { addBilliardRoom } from './room.js';
 import { HX, HZ, RAIL_WIDTH } from '../physics/table.js';
 
 const EL_MIN = 0.14;
@@ -15,7 +15,7 @@ export class View {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
     this.renderer = renderer;
@@ -24,31 +24,8 @@ export class View {
     scene.background = new THREE.Color(0x0b0d11);
     this.scene = scene;
 
-    // 环境反射：让球面有光泽
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.45;
-    pmrem.dispose();
-
+    addBilliardRoom(scene);
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
-
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2d33, 0.5));
-    const key = new THREE.DirectionalLight(0xfff2dd, 2.5);
-    key.position.set(0.5, 3.0, 0.9);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    Object.assign(key.shadow.camera, {
-      left: -2.2,
-      right: 2.2,
-      top: 1.8,
-      bottom: -1.8,
-      near: 0.5,
-      far: 7,
-    });
-    key.shadow.bias = -0.0003;
-    key.shadow.normalBias = 0.003;
-    key.shadow.radius = 2.5;
-    scene.add(key);
 
     this.orbit = { az: 0, el: 0.85, dist: 3.4, tx: 0, tz: 0 };
     this.goal = { ...this.orbit };

@@ -4,10 +4,11 @@
 import * as THREE from 'three';
 import { HX, HZ, RAIL_TOP, RAIL_WIDTH, CUSHION_DEPTH } from '../physics/table.js';
 import { BALL_RADIUS as R } from '../physics/constants.js';
+import { FLOOR_Y } from './room.js';
 import { makeClothTexture, makeWoodTexture } from './textures.js';
 
 const NOSE_H = 0.635 * 2 * R; // 库鼻高度（与物理层 CUSHION_NOSE_SIN 对应）
-const FLOOR_Y = -0.84;
+
 
 const same = (ax, az, bx, bz) => Math.abs(ax - bx) < 1e-6 && Math.abs(az - bz) < 1e-6;
 
@@ -97,34 +98,121 @@ function roundedRect(hx, hz, r, seg = 8) {
 }
 
 function cushionGeometry(c) {
-  const n = c.nose;
-  const [ea, eb] = c.ends;
-  const under = 0.012; // 库鼻下沿向内收（真实库边是上凸的“鼻”）
-  const v = [];
-  const tri = (a, b, d) => v.push(...a, ...b, ...d);
-  const quad = (a, b, d, e) => {
-    tri(a, b, d);
-    tri(a, d, e);
-  };
-  const A0 = [ea.tipX - n.nx * under, 0, ea.tipZ - n.nz * under];
-  const B0 = [eb.tipX - n.nx * under, 0, eb.tipZ - n.nz * under];
-  const A1 = [ea.tipX, NOSE_H, ea.tipZ];
-  const B1 = [eb.tipX, NOSE_H, eb.tipZ];
-  const FA0 = [ea.endX, 0, ea.endZ];
-  const FB0 = [eb.endX, 0, eb.endZ];
-  const FA1 = [ea.endX, RAIL_TOP, ea.endZ];
-  const FB1 = [eb.endX, RAIL_TOP, eb.endZ];
-  quad(A0, B0, B1, A1); // 库鼻面
-  quad(A1, B1, FB1, FA1); // 顶面（从库鼻斜向木框）
-  quad(A0, FA0, FA1, A1); // 袋口斜面
-  quad(B0, FB0, FB1, B1);
+  // 剖面的最前点就是物理库鼻。两端沿各自的袋口斜面取样，保留袋口角度。
+  const profile = [
+    [0.21, 0], [0.07, 0.025], [0.009, NOSE_H - 0.003], [0, NOSE_H - 0.001],
+    [0.012, NOSE_H], [0.055, NOSE_H + 0.0012], [0.76, RAIL_TOP - 0.0005], [1, RAIL_TOP],
+  ];
+  const vertices = [], uvs = [], indices = [];
+  for (const end of c.ends) {
+    const dx = end.endX - end.tipX;
+    const dz = end.endZ - end.tipZ;
+    for (const [t, y] of profile) {
+      const x = end.tipX + t * dx;
+      const z = end.tipZ + t * dz;
+      vertices.push(x, y, z);
+      uvs.push(x * c.nose.dx + z * c.nose.dz, y + t * CUSHION_DEPTH);
+    }
+  }
+  const n = profile.length;
+  for (let i = 0; i < n - 1; i++) {
+    indices.push(i, i + n, i + n + 1, i, i + n + 1, i + 1);
+  }
+  for (let side = 0; side < 2; side++) {
+    const base = vertices.length / 3;
+    const end = c.ends[side];
+    vertices.push(end.endX, 0, end.endZ);
+    uvs.push(Math.hypot(end.endX - end.tipX, end.endZ - end.tipZ), 0);
+    for (let i = 0; i < n; i++) {
+      const v = (side * n + i) * 3;
+      const [x, y, z] = vertices.slice(v, v + 3);
+      vertices.push(x, y, z);
+      uvs.push(Math.hypot(x - end.tipX, z - end.tipZ), y);
+      if (i > 0 && side === 0) indices.push(base, base + i, base + i + 1);
+      if (i > 0 && side === 1) indices.push(base, base + i + 1, base + i);
+    }
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-  const uv = [];
-  for (let i = 0; i < v.length; i += 3) uv.push(v[i], v[i + 2]);
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
   g.computeVertexNormals();
   return g;
+}
+
+// ExtrudeGeometry 的端面和侧面使用不同的 UV。按每块扶手的长轴重新排木纹。
+function railGrain(geometry) {
+  const pos = geometry.attributes.position;
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < pos.count; i += 3) {
+    const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+    const alongX = HX - Math.abs(x) > HZ - Math.abs(y);
+    for (let j = i; j < i + 3; j++) {
+      const length = alongX ? pos.getX(j) : pos.getY(j);
+      const across = alongX ? pos.getY(j) : pos.getX(j);
+      uv.setXY(j, length * 0.95, (across + pos.getZ(j)) * 1.75);
+    }
+  }
+  return geometry;
+}
+
+// 压铸护角与黑色袋领都沿物理袋口的外弧收边，开口内保留完整的下球空间。
+function addPocketCap(group, p, metal, rubber) {
+  const arc = [[p.e1x, p.e1z], ...pocketArc(p, p.e1x, p.e1z, p.e2x, p.e2z, 36), [p.e2x, p.e2z]];
+  const sx = p.sx || 1;
+  const local = arc.map(([x, z]) => [x * sx, z * p.sz]);
+  const first = local[0];
+  const last = local[local.length - 1];
+  const outerX = HX + RAIL_WIDTH;
+  const outerZ = HZ + RAIL_WIDTH;
+  const cap = new THREE.Shape();
+  cap.moveTo(...first);
+  for (const [x, z] of local.slice(1)) cap.lineTo(x, z);
+  if (p.kind === 'corner') {
+    cap.lineTo(last[0], last[1] - 0.048);
+    cap.lineTo(outerX, last[1] - 0.048);
+    cap.lineTo(outerX, outerZ - 0.075);
+    cap.absarc(outerX - 0.075, outerZ - 0.075, 0.075, 0, Math.PI / 2, false);
+  } else {
+    cap.lineTo(last[0] + 0.033, last[1]);
+    cap.lineTo(last[0] + 0.033, outerZ);
+  }
+  const startX = first[0] - (p.kind === 'corner' ? 0.048 : 0.033);
+  cap.lineTo(startX, outerZ);
+  cap.lineTo(startX, first[1]);
+  cap.closePath();
+
+  const plate = new THREE.Mesh(new THREE.ExtrudeGeometry(cap, {
+    depth: 0.003, bevelThickness: 0.0011, bevelSize: 0.001, bevelSegments: 2,
+  }), metal);
+  plate.rotation.x = -Math.PI / 2;
+  plate.scale.set(sx, -p.sz, 1);
+  plate.position.y = RAIL_TOP;
+  plate.receiveShadow = true;
+  group.add(plate);
+
+  // 袋领向内探出 2 毫米，遮住木框切面的弦边。
+  const lip = new THREE.Shape();
+  const cx = p.cx * sx;
+  const cz = p.cz * p.sz;
+  const innerScale = 1 - 0.002 / p.r;
+  const lipEdge = local.map(([x, z]) => [cx + (x - cx) * innerScale, cz + (z - cz) * innerScale]);
+  lip.moveTo(...lipEdge[0]);
+  for (const [x, z] of lipEdge.slice(1)) lip.lineTo(x, z);
+  for (const [x, z] of local.slice().reverse()) {
+    const scale = (p.r + 0.007) / p.r;
+    lip.lineTo(cx + (x - cx) * scale, cz + (z - cz) * scale);
+  }
+  lip.closePath();
+  const collar = new THREE.Mesh(new THREE.ExtrudeGeometry(lip, {
+    depth: RAIL_TOP + 0.006, bevelThickness: 0.0015, bevelSize: 0.0014, bevelSegments: 2,
+  }), rubber);
+  collar.rotation.copy(plate.rotation);
+  collar.scale.copy(plate.scale);
+  collar.position.y = -0.0005;
+  collar.receiveShadow = true;
+  group.add(collar);
 }
 
 export function createTable(table) {
@@ -134,13 +222,25 @@ export function createTable(table) {
 
   // ---- 台呢 ----
   const clothTex = makeClothTexture();
-  const clothMat = new THREE.MeshStandardMaterial({
+  const clothMat = new THREE.MeshPhysicalMaterial({
     map: clothTex,
+    bumpMap: clothTex,
+    bumpScale: 0.00014,
+    sheen: 0.26,
+    sheenColor: 0x649a88,
+    sheenRoughness: 0.85,
     roughness: 0.96,
     metalness: 0,
     side: THREE.DoubleSide,
   });
-  const bed = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(innerV)), clothMat);
+  // 台呢和桌身共用开孔轮廓，低机位也能看到袋壁和下沉中的球。
+  const deck = new THREE.Shape(roundedRect(HX + RAIL_WIDTH - 0.015, HZ + RAIL_WIDTH - 0.015, 0.065));
+  for (const p of table.pockets) {
+    const opening = new THREE.Path();
+    opening.absarc(p.cx, -p.cz, p.r, 0, 2 * Math.PI, true);
+    deck.holes.push(opening);
+  }
+  const bed = new THREE.Mesh(new THREE.ShapeGeometry(deck, 24), clothMat);
   bed.rotation.x = -Math.PI / 2;
   bed.receiveShadow = true;
   group.add(bed);
@@ -157,25 +257,44 @@ export function createTable(table) {
   const outer = new THREE.Shape(roundedRect(HX + RAIL_WIDTH, HZ + RAIL_WIDTH, 0.075));
   outer.holes.push(new THREE.Path(innerV.slice().reverse()));
   const woodTex = makeWoodTexture();
-  const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.42, metalness: 0.05 });
+  const woodMat = new THREE.MeshPhysicalMaterial({
+    map: woodTex, color: 0xbd8663, roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.24,
+  });
   const rail = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(outer, { depth: RAIL_TOP, bevelEnabled: false, curveSegments: 10 }),
+    railGrain(new THREE.ExtrudeGeometry(outer, { depth: RAIL_TOP - 0.002, bevelThickness: 0.001, bevelSize: 0.0015, bevelSegments: 2, curveSegments: 10 })),
     woodMat,
   );
   rail.rotation.x = -Math.PI / 2;
+  rail.position.y = 0.001;
   rail.receiveShadow = true;
   rail.castShadow = true;
   group.add(rail);
 
   // ---- 袋洞 ----
-  const holeMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
-  const holeGeo = new THREE.CircleGeometry(1, 48);
+  // 剖面从袋底向上收口。顶点色模拟袋底遮光，六个袋口共享一份网格。
+  const profile = [
+    [0, -0.19, 0.08], [0.66, -0.19, 0.08], [0.78, -0.12, 0.2],
+    [0.89, -0.034, 0.62], [0.94, -0.007, 0.85], [1, 0, 1],
+  ];
+  const linerGeo = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 48);
+  const colors = [];
+  for (let i = 0; i < linerGeo.attributes.position.count; i++) {
+    const shade = profile[i % profile.length][2];
+    colors.push(shade, shade, shade);
+  }
+  linerGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const leather = new THREE.MeshPhysicalMaterial({
+    color: 0x302922, vertexColors: true, roughness: 0.88, specularIntensity: 0.2, side: THREE.DoubleSide,
+  });
+  const bronze = new THREE.MeshStandardMaterial({ color: 0xae8758, metalness: 0.76, roughness: 0.32 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x282420, roughness: 0.69 });
   for (const p of table.pockets) {
-    const hole = new THREE.Mesh(holeGeo, holeMat);
-    hole.scale.setScalar(p.r);
-    hole.rotation.x = -Math.PI / 2;
-    hole.position.set(p.cx, 0.0006, p.cz);
-    group.add(hole);
+    addPocketCap(group, p, bronze, rubber);
+    const liner = new THREE.Mesh(linerGeo, leather);
+    liner.scale.set(p.r, 1, p.r);
+    liner.position.set(p.cx, 0, p.cz);
+    liner.receiveShadow = true;
+    group.add(liner);
   }
 
   // ---- 台面标记：开球线、置球点 ----
@@ -199,10 +318,11 @@ export function createTable(table) {
 
   // ---- 瞄准星（钻石点）----
   const diamondMat = new THREE.MeshStandardMaterial({ color: 0xece4cf, roughness: 0.35 });
-  const diamondGeo = new THREE.CylinderGeometry(0.0075, 0.0075, 0.0012, 16);
+  const diamondGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.0012, 4);
   const railMid = RAIL_WIDTH - CUSHION_DEPTH / 2 - 0.012;
   const addDiamond = (x, z) => {
     const d = new THREE.Mesh(diamondGeo, diamondMat);
+    d.scale.set(Math.abs(x) > HX ? 1.5 : 0.65, 1, Math.abs(z) > HZ ? 1.5 : 0.65);
     d.position.set(x, RAIL_TOP + 0.0006, z);
     group.add(d);
   };
@@ -218,35 +338,44 @@ export function createTable(table) {
 
   // ---- 桌身与桌腿 ----
   const bodyMat = new THREE.MeshStandardMaterial({
-    map: makeWoodTexture([58, 32, 18], [20, 10, 5]),
+    map: woodTex, color: 0x93684d,
     roughness: 0.5,
   });
-  const bodyW = 2 * (HX + RAIL_WIDTH) - 0.03;
-  const bodyD = 2 * (HZ + RAIL_WIDTH) - 0.03;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, 0.22, bodyD), bodyMat);
-  body.position.y = -0.112;
+  const body = new THREE.Mesh(
+    railGrain(new THREE.ExtrudeGeometry(deck, { depth: 0.22, bevelEnabled: false, curveSegments: 24 })),
+    bodyMat,
+  );
+  body.rotation.x = -Math.PI / 2;
+  body.position.y = -0.222;
   body.castShadow = true;
   body.receiveShadow = true;
   group.add(body);
-  const legGeo = new THREE.BoxGeometry(0.17, 0.62, 0.17);
+  // 围板下沿的实木压条，以及桌腿的车木轮廓和金属脚套。
+  const molding = new THREE.Shape(roundedRect(HX + RAIL_WIDTH - 0.012, HZ + RAIL_WIDTH - 0.012, 0.068));
+  const trim = new THREE.Mesh(railGrain(new THREE.ExtrudeGeometry(molding, {
+    depth: 0.016, bevelSize: 0.005, bevelThickness: 0.004, bevelSegments: 3,
+  })), bodyMat);
+  trim.rotation.x = -Math.PI / 2;
+  trim.position.y = -0.225;
+  trim.castShadow = true;
+  group.add(trim);
+
+  const legProfile = [
+    [0.074, 0.035], [0.087, 0.056], [0.087, 0.077], [0.068, 0.09], [0.058, 0.12],
+    [0.067, 0.17], [0.089, 0.32], [0.097, 0.39], [0.094, 0.42], [0.077, 0.45],
+    [0.075, 0.466], [0.104, 0.474], [0.104, 0.495], [0.092, 0.507], [0.11, 0.63],
+  ];
+  const legGeo = new THREE.LatheGeometry(legProfile.map(([r, y]) => new THREE.Vector2(r, y)), 40);
+  const ferrule = new THREE.CylinderGeometry(0.076, 0.079, 0.04, 40);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, bodyMat);
-      leg.position.set(sx * (HX - 0.05), -0.22 - 0.31, sz * (HZ - 0.05));
-      leg.castShadow = true;
-      group.add(leg);
+      leg.position.set(sx * (HX - 0.065), FLOOR_Y, sz * (HZ - 0.055));
+      leg.castShadow = leg.receiveShadow = true;
+      const foot = new THREE.Mesh(ferrule, bronze);
+      foot.position.set(leg.position.x, FLOOR_Y + 0.02, leg.position.z);
+      group.add(leg, foot);
     }
   }
-
-  // ---- 地面 ----
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(16, 16),
-    new THREE.MeshStandardMaterial({ color: 0x17191e, roughness: 1 }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = FLOOR_Y;
-  floor.receiveShadow = true;
-  group.add(floor);
-
   return group;
 }

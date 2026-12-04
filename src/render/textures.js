@@ -1,6 +1,8 @@
-// 程序化贴图：球的号码 / 花色、台呢、木纹。全部用 Canvas 现场生成，不依赖任何图片资源。
+// 程序化贴图：球的号码 / 花色和台呢用 Canvas 生成，实拍木纹在构建时内嵌。
 
 import * as THREE from 'three';
+import walnutImage from './assets/walnut.webp';
+import mapleImage from './assets/maple.webp';
 
 const BALL_COLORS = {
   1: '#f2c21a', // 黄
@@ -126,11 +128,13 @@ export function makeClothTexture() {
   };
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
-      const n = (rnd() - 0.5) * 22 + (rnd() - 0.5) * 10;
+      const weave = Math.cos((x + y) * Math.PI / 4);
+      const nap = 4 * weave + 2 * Math.cos(y * Math.PI / 2);
+      const n = nap + (rnd() - 0.5) * 19 + (rnd() - 0.5) * 8;
       const i = (y * S + x) * 4;
-      d[i] = 30 + n * 0.5;
-      d[i + 1] = 118 + n;
-      d[i + 2] = 78 + n * 0.6;
+      d[i] = 20 + n * 0.42;
+      d[i + 1] = 102 + n;
+      d[i + 2] = 82 + n * 0.72;
       d[i + 3] = 255;
     }
   }
@@ -143,41 +147,15 @@ export function makeClothTexture() {
   return tex;
 }
 
-// 木纹：沿 x 方向的深浅条纹
-export function makeWoodTexture(base = [92, 52, 28], dark = [38, 20, 10]) {
-  const W = 512;
-  const H = 512;
-  const cv = document.createElement('canvas');
-  cv.width = W;
-  cv.height = H;
-  const ctx = cv.getContext('2d');
-  ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
-  ctx.fillRect(0, 0, W, H);
-  let seed = 777;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let k = 0; k < 260; k++) {
-    const y = rnd() * H;
-    const a = 0.04 + rnd() * 0.16;
-    ctx.strokeStyle = `rgba(${dark[0]},${dark[1]},${dark[2]},${a})`;
-    ctx.lineWidth = 0.6 + rnd() * 2.2;
-    ctx.beginPath();
-    const amp = 2 + rnd() * 5;
-    const ph = rnd() * 6.28;
-    const fr = 0.004 + rnd() * 0.01;
-    for (let x = 0; x <= W; x += 16) {
-      const yy = y + Math.sin(x * fr + ph) * amp;
-      if (x === 0) ctx.moveTo(x, yy);
-      else ctx.lineTo(x, yy);
-    }
-    ctx.stroke();
+// 木纹的 U 轴沿木料长度。
+const woodMaps = new Map();
+export function makeWoodTexture(species = 'walnut') {
+  if (!woodMaps.has(species)) {
+    const texture = new THREE.TextureLoader().load(species === 'maple' ? mapleImage : walnutImage);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = 8;
+    woodMaps.set(species, texture);
   }
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.5, 1.5);
-  tex.anisotropy = 4;
-  return tex;
+  return woodMaps.get(species);
 }

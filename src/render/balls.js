@@ -8,11 +8,39 @@ import { makeBallTexture } from './textures.js';
 const DROP_TIME = 0.3;
 const OFF_TIME = 0.7;
 
+// 球与台呢之间的窄接触阴影。整副球共用一次绘制，跳球离台时由台灯投影接替。
+function createContactShadows() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const shade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  shade.addColorStop(0, 'rgba(0, 0, 0, 0.82)');
+  shade.addColorStop(0.33, 'rgba(0, 0, 0, 0.52)');
+  shade.addColorStop(0.72, 'rgba(0, 0, 0, 0.13)');
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, 64, 64);
+  const geo = new THREE.PlaneGeometry(R * 2.65, R * 2.65);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+  });
+  const shadows = new THREE.InstancedMesh(geo, mat, 16);
+  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  shadows.frustumCulled = false;
+  shadows.count = 0;
+  return shadows;
+}
+
 export class BallView {
   constructor(scene) {
     this.scene = scene;
     this.geo = new THREE.SphereGeometry(R, 48, 32);
     this.meshes = [];
+    this.contacts = createContactShadows();
+    this.contactMatrix = new THREE.Matrix4();
+    scene.add(this.contacts);
+    this.textures = new Map();
     this.anims = new Map(); // 球号 → 落袋 / 出界动画
     this.cueOverride = null; // 摆放母球时的预览：{ x, z, ok }
     this._dq = new THREE.Quaternion();
@@ -24,15 +52,18 @@ export class BallView {
     this.world = world;
     for (const m of this.meshes) {
       this.scene.remove(m);
-      m.material.map.dispose();
       m.material.dispose();
     }
     this.anims.clear();
     this.cueOverride = null;
     this.meshes = world.balls.map((b, i) => {
-      const mat = new THREE.MeshStandardMaterial({
-        map: makeBallTexture(b.number),
-        roughness: 0.16,
+      if (!this.textures.has(b.number)) this.textures.set(b.number, makeBallTexture(b.number));
+      const mat = new THREE.MeshPhysicalMaterial({
+        map: this.textures.get(b.number),
+        roughness: 0.2,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.105,
+        ior: 1.53,
         metalness: 0.0,
         envMapIntensity: 1.0,
       });
@@ -142,5 +173,18 @@ export class BallView {
       cueMesh.material.transparent = false;
       cueMesh.material.opacity = 1;
     }
+
+    let count = 0;
+    for (const mesh of this.meshes) {
+      const { x, y, z } = mesh.position;
+      if (!mesh.visible || y < R - 0.001 || y > R * 2.5) continue;
+      const { hx, hz } = this.world.table;
+      if (Math.abs(x) > hx || Math.abs(z) > hz) continue;
+      const surface = 1 - Math.max(0, y - R) / (1.5 * R);
+      this.contactMatrix.makeScale(surface, 1, surface).setPosition(x, 0.00025, z);
+      this.contacts.setMatrixAt(count++, this.contactMatrix);
+    }
+    this.contacts.count = count;
+    this.contacts.instanceMatrix.needsUpdate = true;
   }
 }

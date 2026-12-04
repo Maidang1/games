@@ -2,18 +2,20 @@
 
 import * as THREE from 'three';
 import { BALL_RADIUS as R } from '../physics/constants.js';
+import { makeWoodTexture } from './textures.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 // 沿 +X 排列：皮头在 x = 0，杆尾在 -X
 const PARTS = [
-  { r1: 0.0062, r2: 0.0062, len: 0.014, color: 0x2f6fb3, rough: 0.9 }, // 皮头（巧克）
-  { r1: 0.0063, r2: 0.0063, len: 0.024, color: 0xf3f0e6, rough: 0.4 }, // 先角
-  { r1: 0.0063, r2: 0.0104, len: 0.7, color: 0xe6cfa3, rough: 0.35 }, // 前肢
-  { r1: 0.0104, r2: 0.0108, len: 0.03, color: 0xcfcfcf, rough: 0.25 }, // 接口
-  { r1: 0.0108, r2: 0.0142, len: 0.34, color: 0x3b2417, rough: 0.35 }, // 后把
+  { r1: 0.0057, r2: 0.0062, len: 0.002, color: 0x6489a0, rough: 0.94 }, // 皮头（巧克）
+  { r1: 0.0062, r2: 0.0063, len: 0.005, color: 0x594234, rough: 0.85 }, // 皮头侧面
+  { r1: 0.0063, r2: 0.0063, len: 0.021, color: 0xf3f0e6, rough: 0.4 }, // 先角
+  { r1: 0.0063, r2: 0.0104, len: 0.7, color: 0xfff5e6, rough: 0.44, wood: 'maple' }, // 前肢
+  { r1: 0.0104, r2: 0.0108, len: 0.03, color: 0xcfcfcf, rough: 0.25, metal: 0.8 }, // 接口
+  { r1: 0.0108, r2: 0.0142, len: 0.34, color: 0x8d5a40, rough: 0.3, wood: 'walnut' }, // 后把
   { r1: 0.0142, r2: 0.0149, len: 0.28, color: 0x161616, rough: 0.85 }, // 缠线
-  { r1: 0.0149, r2: 0.0152, len: 0.05, color: 0x3b2417, rough: 0.35 }, // 尾堵
+  { r1: 0.0149, r2: 0.0152, len: 0.05, color: 0x8d5a40, rough: 0.3, wood: 'walnut' }, // 尾堵
 ];
 
 export const MAX_PULL = 0.34; // 满力时球杆向后拉的距离（米）
@@ -24,11 +26,18 @@ export class CueView {
     let x = 0;
     for (const p of PARTS) {
       const g = new THREE.CylinderGeometry(p.r1, p.r2, p.len, 20);
+      if (p.wood) {
+        const uv = g.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * p.len, uv.getX(i) * 0.12);
+      }
       g.rotateZ(-Math.PI / 2); // 圆柱轴 +Y → +X
       g.translate(x - p.len / 2, 0, 0);
       const m = new THREE.Mesh(
         g,
-        new THREE.MeshStandardMaterial({ color: p.color, roughness: p.rough, metalness: 0.0 }),
+        new THREE.MeshStandardMaterial({
+          color: p.color, roughness: p.rough, metalness: p.metal || 0,
+          map: p.wood ? makeWoodTexture(p.wood) : null,
+        }),
       );
       m.castShadow = true;
       this.group.add(m);

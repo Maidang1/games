@@ -14,6 +14,7 @@ const serve = process.argv.includes('--serve');
 const result = await build({
   entryPoints: [resolve(root, 'src/main.js')],
   bundle: true,
+  loader: { '.webp': 'dataurl', '.hdr': 'dataurl' },
   format: 'iife',
   minify: !serve,
   target: ['es2020'],
