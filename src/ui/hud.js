@@ -5,7 +5,7 @@ import { GROUP_NAME, groupOf } from '../game/rules.js';
 import { MAX_TIP_OFFSET } from '../physics/constants.js';
 
 const $ = (id) => document.getElementById(id);
-const MODE_NAME = { '8ball': '八球', '9ball': '九球' };
+const MODE_NAME = { '8ball': '八球', '9ball': '九球', practice: '个人练习' };
 
 function ballIcon(n) {
   const c = ballCssColor(n);
@@ -55,7 +55,10 @@ export class Hud {
         if (!b) return;
         this.menu[key] = b.dataset.v;
         seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-        if (key === 'vs') $('levelRow').style.display = this.menu.vs === 'ai' ? '' : 'none';
+        const practice = this.menu.mode === 'practice';
+        $('vsRow').hidden = practice;
+        $('levelRow').hidden = practice || this.menu.vs !== 'ai';
+        $('btnStart').textContent = practice ? '开始练习' : '开始比赛';
       });
     });
     $('btnStart').addEventListener('click', () => this.h.onStart({ ...this.menu }));
@@ -67,6 +70,15 @@ export class Hud {
     $('btnHelp').addEventListener('click', () => this.toggleHelp());
     this.el.mute.addEventListener('click', () => this.h.onMute());
     $('btnMenu').addEventListener('click', () => this.h.onMenu());
+    $('placePracticeCue').addEventListener('click', () => this.h.onPracticeSetup(false));
+    $('retryPractice').addEventListener('click', () => this.h.onPracticeSetup(true));
+    $('preset').addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      const [x, y, degrees] = e.target.value.split(',').map(Number);
+      this.h.onTip(x, y);
+      this.h.onElev(degrees);
+      e.target.value = '';
+    });
 
     this.el.elev.addEventListener('input', () => this.h.onElev(Number(this.el.elev.value)));
 
@@ -108,8 +120,12 @@ export class Hud {
   setPlayers(players, mode) {
     this.players = players;
     this.mode = mode;
+    const practice = mode === 'practice';
+    $('practiceActions').hidden = !practice;
+    $('presetRow').hidden = !practice;
     this.el.cards.forEach((c, i) => {
-      c.querySelector('.nm').textContent = players[i].name;
+      c.hidden = practice;
+      c.querySelector('.nm').textContent = players[i]?.name ?? '';
     });
     this.el.modeName.textContent = MODE_NAME[mode] || mode;
   }
@@ -119,6 +135,11 @@ export class Hud {
    */
   setTurn(s) {
     const { turn, legal, onTable, rules } = s;
+    if (this.mode === 'practice') {
+      this.el.turnInfo.textContent = `已打 ${s.shotCount} 杆`;
+      this.setPracticeActions(s.state === 'aiming', s.canRetry);
+      return;
+    }
     this.el.cards.forEach((card, i) => {
       card.classList.toggle('active', i === turn);
       let group = '';
@@ -140,6 +161,11 @@ export class Hud {
       card.querySelector('.pballs').innerHTML = balls.map(ballIcon).join('');
     });
     this.el.turnInfo.textContent = `${this.players[turn].name} 击球`;
+  }
+
+  setPracticeActions(canPlace, canRetry) {
+    $('placePracticeCue').disabled = !canPlace;
+    $('retryPractice').disabled = !canRetry;
   }
 
   toast(text, kind = 'ok', ms = 2600) {

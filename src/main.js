@@ -32,6 +32,7 @@ class Game {
       onMenu: () => this.openMenu(),
       onTip: (x, y) => this.setTip(x, y),
       onElev: (deg) => this.setElevation(deg),
+      onPracticeSetup: (retry) => this.setupPractice(retry),
       onView: () => this.cycleView(),
       onMute: () => this.toggleMute(),
     });
@@ -91,18 +92,18 @@ class Game {
 
   startGame(opts, background = false) {
     this.lastOptions = opts;
-    const vsAI = opts.vs === 'ai';
-    const names = vsAI ? ['玩家', '电脑'] : ['玩家 1', '玩家 2'];
+    const practice = opts.mode === 'practice';
+    const vsAI = !practice && opts.vs === 'ai';
+    const players = practice
+      ? [{ name: '玩家', ai: false }]
+      : [{ name: vsAI ? '玩家' : '玩家 1', ai: false }, { name: vsAI ? '电脑' : '玩家 2', ai: vsAI }];
     const seed = (Math.random() * 0x7fffffff) | 0;
     this.match.start({
       mode: opts.mode,
-      players: [
-        { name: names[0], ai: false },
-        { name: names[1], ai: vsAI },
-      ],
+      players,
       seed,
     });
-    this.poolAI = new PoolAI(opts.level, mulberry32(seed ^ 0x9e3779b9));
+    this.poolAI = vsAI ? new PoolAI(opts.level, mulberry32(seed ^ 0x9e3779b9)) : null;
     this.balls.reset(this.world);
 
     this.aim = { dirX: 1, dirZ: 0, tipX: 0, tipY: 0, elevation: 0, power: 0 };
@@ -145,7 +146,8 @@ class Game {
   beginTurn() {
     const m = this.match;
     const legal = m.legalTargets();
-    this.hud.setTurn({ turn: m.turn, legal, onTable: ballsOnTable(this.world), rules: m.rules });
+    this.hud.setTurn({ turn: m.turn, legal, onTable: ballsOnTable(this.world), rules: m.rules,
+      state: m.state, shotCount: m.shotCount, canRetry: !!m.practiceLayout });
     this.guideDirty = true;
     this.aim.power = 0;
     this.hud.setPower(0);
@@ -179,6 +181,18 @@ class Game {
     return this.view.preset === 'cue' ? AIM_HINT_CUE : AIM_HINT;
   }
 
+  setupPractice(retry) {
+    if (this.inMenu || this.stroke) return;
+    const changed = retry ? this.match.retryPracticeShot() : this.match.repositionPracticeCue();
+    if (!changed) return;
+    this.cancelCharge();
+    this.placePreview = null;
+    this.balls.cueOverride = null;
+    this.guide.setPlaceArea(null);
+    this.hud.clearToast();
+    this.beginTurn();
+  }
+
   onShotEnd(res) {
     for (const n of res.respot) this.balls.clearAnim(n);
     this.balls.clearAnim(0);
@@ -192,6 +206,10 @@ class Game {
     const m = this.match;
     const potted = res.pocketed.filter((n) => n > 0);
     const pot = potted.length ? `打进 ${potted.join('、')} 号` : '';
+    if (m.mode === 'practice') {
+      if (res.ballInHand) return '请重新摆放母球';
+      return res.respot.length ? `${pot || '目标球出台'}，目标球已放回球台` : '';
+    }
     if (res.foul) {
       return `犯规：${res.foulText}${pot ? `，${pot}` : ''} → ${m.players[m.turn].name} 自由球`;
     }
@@ -376,6 +394,7 @@ class Game {
     this.guide.setPlaceArea(null);
     this.placePreview = null;
     this.hud.setHint(this.aimHint());
+    if (this.match.mode === 'practice') this.hud.setPracticeActions(true, !!this.match.practiceLayout);
     this.guideDirty = true;
   }
 
@@ -447,6 +466,7 @@ class Game {
     const a = this.aim;
     const power = clamp(a.power, 0.02, 1);
     this.shooterName = m.currentPlayer.name;
+    if (m.mode === 'practice') this.hud.setPracticeActions(false, false);
     this.stroke = {
       t: 0,
       dur: 0.09 - 0.05 * power,

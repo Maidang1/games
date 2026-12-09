@@ -326,6 +326,45 @@ test('对局：母球落袋后回到台面等待摆放', () => {
   assert.ok(Math.abs(cue.x) < HX && Math.abs(cue.z) < HZ);
 });
 
+test('个人练习：空杆仍由本人击球，落袋后可摆球并还原上一杆', () => {
+  const m = new Match(new World());
+  m.start({ mode: 'practice', players: [{ name: '玩家' }] });
+  const layout = () => m.world.balls.map(({ x, z }) => [x, z]);
+  assert.deepEqual(m.legalTargets(), [1, 2]);
+  assert.ok(!m.retryPracticeShot());
+  assert.ok(m.repositionPracticeCue());
+  assert.ok(m.placeCue(HX / 2, -0.3));
+  const before = layout();
+  const strike = computeStrike({ dirX: -1, dirZ: 0, power: 0.12 });
+  assert.ok(m.shoot(strike));
+  assert.ok(!m.retryPracticeShot());
+  let res;
+  for (let i = 0; i < 480 * 30 && !res; i++) {
+    m.world.tick(1 / 480);
+    res = m.poll();
+  }
+  assert.equal(res.foul, null);
+  assert.equal(m.state, 'aiming');
+  assert.equal(m.turn, 0);
+  assert.ok(m.retryPracticeShot());
+  assert.deepEqual(layout(), before);
+
+  m.shoot(strike);
+  m.world.pocketed = [0, 1, 2];
+  for (const ball of m.world.balls) ball.state = POCKETED;
+  res = m.poll();
+  assert.deepEqual(res.respot, [1, 2]);
+  assert.deepEqual(m.legalTargets(), [1, 2]);
+  assert.equal(m.ballInHand, 'anywhere');
+  assert.equal(m.state, 'placing');
+  assert.ok(m.retryPracticeShot());
+  assert.deepEqual(layout(), before);
+  assert.equal(m.shotCount, 2);
+  m.start({ mode: '9ball', players: [{ name: 'A' }, { name: 'B' }] });
+  assert.ok(!m.retryPracticeShot());
+  assert.ok(!m.repositionPracticeCue());
+});
+
 // ------------------------------------------------------------------ 电脑对手
 
 test('AI：简单球形下能算出进球线路并真的打进', () => {

@@ -5,7 +5,7 @@ import { BALL_RADIUS as R } from '../physics/constants.js';
 import { HX, HZ, HEAD_SPOT_X } from '../physics/table.js';
 import { POCKETED, OFF_TABLE, REST } from '../physics/world.js';
 import { rackEightBall, rackNineBall, mulberry32 } from '../physics/rack.js';
-import { EightBallRules, NineBallRules, findFreeSpot, respotBall } from './rules.js';
+import { EightBallRules, NineBallRules, PracticeRules, findFreeSpot, respotBall } from './rules.js';
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -27,17 +27,26 @@ export class Match {
 
   start({ mode = '8ball', players, seed = Date.now() }) {
     this.mode = mode;
-    this.rules = mode === '9ball' ? new NineBallRules() : new EightBallRules();
+    const Rules = { '8ball': EightBallRules, '9ball': NineBallRules, practice: PracticeRules }[mode] ?? EightBallRules;
+    this.rules = new Rules();
     this.players = players;
     this.state = 'placing';
     this.ballInHand = 'kitchen';
     this.result = null;
     this.shotCount = 0;
+    this.practiceLayout = null;
     this.seed = seed;
     const rng = mulberry32(seed);
     const w = this.world;
     w.clear();
     w.addBall(0, HEAD_SPOT_X, 0);
+    if (mode === 'practice') {
+      w.addBall(1, HEAD_SPOT_X + 0.35, 0);
+      w.addBall(2, HX / 2, 0.2);
+      this.state = 'aiming';
+      this.ballInHand = null;
+      return;
+    }
     const rack = mode === '9ball' ? rackNineBall(rng) : rackEightBall(rng);
     for (const c of rack) w.addBall(c.number, c.x, c.z);
   }
@@ -59,6 +68,24 @@ export class Match {
   }
 
   // ---- 自由球 ----
+  repositionPracticeCue() {
+    if (this.mode !== 'practice' || this.state !== 'aiming') return false;
+    this.state = 'placing';
+    this.ballInHand = 'anywhere';
+    return true;
+  }
+
+  retryPracticeShot() {
+    if (!this.practiceLayout || !['placing', 'aiming'].includes(this.state)) return false;
+    for (const [i, ball] of this.world.balls.entries()) {
+      ball.stop();
+      Object.assign(ball, this.practiceLayout[i]);
+    }
+    this.state = 'aiming';
+    this.ballInHand = null;
+    return true;
+  }
+
   canPlaceCue(x, z) {
     if (Math.abs(x) > HX - R - 0.003 || Math.abs(z) > HZ - R - 0.003) return false;
     if (this.ballInHand === 'kitchen' && x > -HX / 2) return false; // 开球区：母球须在开球线之后
@@ -94,6 +121,9 @@ export class Match {
   shoot(strike) {
     if (this.state !== 'aiming') return false;
     this.legalBefore = this.legalTargets();
+    if (this.mode === 'practice') {
+      this.practiceLayout = this.world.balls.map(({ x, z }) => ({ x, z }));
+    }
     this.world.strike(this.world.balls[0], strike);
     this.state = 'simulating';
     this.shotCount++;

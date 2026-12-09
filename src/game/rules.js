@@ -82,6 +82,24 @@ function classifyFoul(shot, cueLost, jumped) {
   return null;
 }
 
+export class PracticeRules {
+  name = 'practice';
+  current = 0;
+  over = false;
+
+  legalTargets(world) {
+    return ballsOnTable(world);
+  }
+
+  evaluate(world, shot) {
+    const res = emptyResult();
+    res.pocketed = shot.pocketed.filter((n) => n > 0);
+    res.respot = [...res.pocketed, ...shot.offTable.filter((n) => n > 0)];
+    if (shot.pocketed.includes(0) || shot.offTable.includes(0)) res.ballInHand = 'anywhere';
+    return res;
+  }
+}
+
 // ------------------------------------------------------------------ 八球
 export class EightBallRules {
   constructor() {

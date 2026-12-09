@@ -33,6 +33,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0b0d11;color:var(--te
 #mid{padding:8px 18px;text-align:center;min-width:150px;display:flex;flex-direction:column;justify-content:center}
 #modeName{font-size:12px;color:var(--dim);letter-spacing:.25em}
 #turnInfo{font-size:15px;font-weight:600;margin-top:3px;white-space:nowrap}
+#practiceActions{pointer-events:auto;display:flex;gap:6px;align-items:center}
+#practiceActions button,#preset{font:inherit;font-size:13px;border-radius:6px;border:1px solid var(--line);
+  padding:5px 8px;background:#232932;color:var(--text);cursor:pointer}
+#practiceActions button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
 
 /* 工具按钮 */
 #tools{position:absolute;top:12px;right:12px;display:flex;gap:6px}
@@ -134,6 +139,10 @@ h3{margin:16px 0 4px;font-size:15px}
       <div class="pgroup"></div>
       <div class="pballs"></div>
     </div>
+    <div id="practiceActions" hidden>
+      <button id="placePracticeCue">摆放母球</button>
+      <button id="retryPractice">重练上一杆</button>
+    </div>
   </div>
 
   <div id="tools">
@@ -149,6 +158,14 @@ h3{margin:16px 0 4px;font-size:15px}
     <div class="panel" id="cuePanel">
       <canvas id="tipCanvas"></canvas>
       <div class="col">
+        <div class="row" id="presetRow" hidden>
+          <label class="lbl" for="preset">预设</label><select id="preset">
+            <option value="">套用杆法…</option>
+            <option value="0,0,0">中杆</option><option value="0,0.5,0">高杆</option><option value="0,-0.5,0">低杆</option>
+            <option value="-0.5,0,0">左塞</option><option value="0.5,0,0">右塞</option>
+            <option value="0,-0.2,45">跳球</option><option value="0.5,0,60">扎杆</option>
+          </select>
+        </div>
         <div class="row"><span class="lbl">杆法</span><span id="tipText">中杆</span></div>
         <div class="row"><span class="lbl">抬杆</span><input id="elev" type="range" min="0" max="75" step="1" value="0"><span id="elevText">0°</span></div>
         <div class="row small"><kbd>W</kbd><kbd>S</kbd> 高低杆　<kbd>A</kbd><kbd>D</kbd> 加塞　<kbd>C</kbd> 回中　<kbd>Q</kbd><kbd>E</kbd> 抬杆</div>
@@ -170,9 +187,9 @@ h3{margin:16px 0 4px;font-size:15px}
       <h1>3D 台球</h1>
       <p>真实物理：低杆回缩、高杆跟进、中杆定杆、左右加塞、抬杆跳球与扎杆。</p>
       <div class="opt"><label>玩法</label>
-        <div class="seg" data-key="mode"><button data-v="8ball" class="on">八球</button><button data-v="9ball">九球</button></div>
+        <div class="seg" data-key="mode"><button data-v="8ball" class="on">八球</button><button data-v="9ball">九球</button><button data-v="practice">个人练习</button></div>
       </div>
-      <div class="opt"><label>对战</label>
+      <div class="opt" id="vsRow"><label>对战</label>
         <div class="seg" data-key="vs"><button data-v="ai" class="on">人机对战</button><button data-v="2p">双人同屏</button></div>
       </div>
       <div class="opt" id="levelRow"><label>电脑难度</label>
@@ -214,6 +231,8 @@ h3{margin:16px 0 4px;font-size:15px}
         <tr><td><kbd>M</kbd> / <kbd>H</kbd> / <kbd>Esc</kbd></td><td>静音 / 帮助 / 菜单</td></tr>
         <tr><td>自由球</td><td>移动鼠标摆放母球，单击确定</td></tr>
       </table>
+      <h3>个人练习</h3>
+      <p>任选目标球连续击球。可套用杆法预设，再调整击点、抬杆和力度。点「摆放母球」可改变起点，点「重练上一杆」可还原出杆前的球位。</p>
       <h3>八球</h3>
       <p>开球后先进哪一组（1–7 全色球或 9–15 花色球）就打哪一组。清完本组后打进 8 号球获胜。
         母球落袋、空杆、先碰对方的球、碰球后没有球吃库，都算犯规，对手获得自由球。
