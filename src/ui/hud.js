@@ -44,6 +44,7 @@ export class Hud {
       help: $('help'),
       resume: $('btnResume'),
       mute: $('btnMute'),
+      view: $('btnView'),
     };
 
     // 菜单里的分段选项
@@ -255,6 +256,10 @@ export class Hud {
 
   setMuted(m) {
     this.el.mute.textContent = m ? '音效：关' : '音效：开';
+  }
+
+  setView(name) {
+    this.el.view.textContent = `视角：${name}`;
   }
 
   fatal(text) {

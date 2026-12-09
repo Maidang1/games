@@ -9,7 +9,7 @@ import { mulberry32 } from './physics/rack.js';
 import { Match } from './game/match.js';
 import { PoolAI } from './game/ai.js';
 import { GROUP_NAME, ballsOnTable } from './game/rules.js';
-import { View } from './render/view.js';
+import { View, VIEW_PRESETS } from './render/view.js';
 import { createTable } from './render/tableMesh.js';
 import { BallView } from './render/balls.js';
 import { CueView, MAX_PULL } from './render/cueStick.js';
@@ -20,6 +20,7 @@ import { Hud } from './ui/hud.js';
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const PULL_PX = 230; // 拖动这么多像素算满力
 const AIM_HINT = '移动鼠标瞄准 · 按住左键向后拖动蓄力，松开击球';
+const AIM_HINT_CUE = '杆后视角：左右移动鼠标转瞄准角 · 向下拖动蓄力，松开击球';
 const onTable = (b) => b.state !== POCKETED && b.state !== OFF_TABLE;
 
 class Game {
@@ -31,7 +32,7 @@ class Game {
       onMenu: () => this.openMenu(),
       onTip: (x, y) => this.setTip(x, y),
       onElev: (deg) => this.setElevation(deg),
-      onView: () => this.toggleView(),
+      onView: () => this.cycleView(),
       onMute: () => this.toggleMute(),
     });
 
@@ -63,6 +64,7 @@ class Game {
 
     this.aim = { dirX: 1, dirZ: 0, tipX: 0, tipY: 0, elevation: 0, power: 0 };
     this.mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    this.aimMouseX = this.mouse.x; // 杆后视角靠鼠标相对位移瞄准，单独记一份位置
     this.keys = new Set();
     this.drag = null; // 鼠标拖动蓄力
     this.spaceCharge = false; // 空格蓄力
@@ -80,6 +82,7 @@ class Game {
 
     this.bindInput();
     this.startGame(this.lastOptions, true);
+    this.hud.setView(VIEW_PRESETS.find((p) => p.id === this.view.preset)?.name || '');
     this.hud.showMenu(false);
     requestAnimationFrame(this.frame);
   }
@@ -168,8 +171,12 @@ class Game {
           : '自由球：移动鼠标摆放母球，单击确定',
       );
     } else {
-      this.hud.setHint(AIM_HINT);
+      this.hud.setHint(this.aimHint());
     }
+  }
+
+  aimHint() {
+    return this.view.preset === 'cue' ? AIM_HINT_CUE : AIM_HINT;
   }
 
   onShotEnd(res) {
@@ -200,11 +207,20 @@ class Game {
   frame = (now) => {
     const dt = Math.min((now - this.last) / 1000, 0.05);
     this.last = now;
+    this.view.setFollow(this.followTarget());
+    this.view.setOverview(this.match.state === 'placing');
     this.view.update(dt);
     this.update(dt);
     this.view.render();
     requestAnimationFrame(this.frame);
   };
+
+  // 杆后视角要跟随的目标：瞄准阶段跟着母球与瞄准方向，其余阶段保持机位不动
+  followTarget() {
+    if (this.inMenu || this.view.preset !== 'cue' || this.match.state !== 'aiming') return null;
+    const cue = this.world.balls[0];
+    return { x: cue.x, z: cue.z, dirX: this.aim.dirX, dirZ: this.aim.dirZ };
+  }
 
   update(dt) {
     const m = this.match;
@@ -271,7 +287,10 @@ class Game {
     }
     this.balls.cueOverride = null;
     this.handleKeys(dt);
-    if (!this.drag && !this.spaceCharge && !this.stroke) this.aimFromMouse();
+    // 杆后视角的相机跟着瞄准方向转，瞄准改由鼠标相对位移驱动（见 bindInput）
+    if (!this.drag && !this.spaceCharge && !this.stroke && this.view.preset !== 'cue') {
+      this.aimFromMouse();
+    }
     if (this.spaceCharge) {
       this.aim.power = Math.min(1, this.aim.power + dt * 0.8);
       this.hud.setPower(this.aim.power);
@@ -356,7 +375,7 @@ class Game {
     this.balls.cueOverride = null;
     this.guide.setPlaceArea(null);
     this.placePreview = null;
-    this.hud.setHint(AIM_HINT);
+    this.hud.setHint(this.aimHint());
     this.guideDirty = true;
   }
 
@@ -574,8 +593,16 @@ class Game {
 
   // ------------------------------------------------------------------ 输入
 
-  toggleView() {
-    this.view.applyPreset(this.view.preset === 'angled' ? 'top' : 'angled');
+  setView(id) {
+    this.view.applyPreset(id);
+    this.hud.setView(VIEW_PRESETS.find((p) => p.id === id)?.name || '');
+    if (this.match.state === 'aiming' && !this.isAI()) this.hud.setHint(this.aimHint());
+    this.guideDirty = true;
+  }
+
+  cycleView() {
+    const i = VIEW_PRESETS.findIndex((p) => p.id === this.view.preset);
+    this.setView(VIEW_PRESETS[(i + 1) % VIEW_PRESETS.length].id);
   }
 
   toggleMute() {
@@ -587,6 +614,18 @@ class Game {
     const c = this.canvas;
     c.addEventListener('pointermove', (e) => this.onPointerMove(e));
     c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    // 杆后视角：相机跟着瞄准方向转，用鼠标相对位移来转瞄准角，
+    // 避免“鼠标指向 → 相机转动 → 指向跟着变”的反馈。监听整个窗口，
+    // 鼠标滑过 HUD 面板时位移也不会丢。
+    window.addEventListener('pointermove', (e) => {
+      const dx = e.clientX - this.aimMouseX;
+      this.aimMouseX = e.clientX;
+      if (!dx || e.buttons !== 0 || this.view.preset !== 'cue') return;
+      if (this.inMenu || this.isAI() || this.match.state !== 'aiming') return;
+      if (this.stroke || this.drag || this.spaceCharge) return;
+      const fine = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      this.rotateAim(dx * (fine ? 0.0012 : 0.004));
+    });
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     c.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -687,8 +726,17 @@ class Game {
     }
     switch (e.code) {
       case 'KeyV':
-        this.toggleView();
+        this.cycleView();
         break;
+      case 'Digit1':
+      case 'Digit2':
+      case 'Digit3':
+      case 'Digit4':
+      case 'Digit5': {
+        const p = VIEW_PRESETS[Number(e.code.slice(5)) - 1];
+        if (p) this.setView(p.id);
+        break;
+      }
       case 'KeyH':
         this.hud.toggleHelp();
         break;

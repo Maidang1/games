@@ -137,7 +137,7 @@ h3{margin:16px 0 4px;font-size:15px}
   </div>
 
   <div id="tools">
-    <button id="btnView" title="切换俯视 / 斜视（V）">视角</button>
+    <button id="btnView" title="切换视角（V 循环 / 1–5 直选）">视角：斜视</button>
     <button id="btnHelp" title="操作与规则（H）">帮助</button>
     <button id="btnMute" title="音效开关（M）">音效：开</button>
     <button id="btnMenu" title="返回菜单（Esc）">菜单</button>
@@ -182,7 +182,7 @@ h3{margin:16px 0 4px;font-size:15px}
       <button id="btnResume" class="ghost hidden">继续当前对局</button>
       <div class="foot">
         移动鼠标瞄准 · 按住左键向后拖动蓄力，松开击球（或按住 <kbd>空格</kbd>）<br>
-        右键拖动转视角 · 滚轮缩放 · 中键平移 · <kbd>V</kbd> 俯视 / 斜视 · <kbd>H</kbd> 帮助
+        右键拖动转视角 · 滚轮缩放 · 中键平移 · <kbd>V</kbd> / <kbd>1</kbd>–<kbd>5</kbd> 切换视角 · <kbd>H</kbd> 帮助
       </div>
     </div>
   </div>
@@ -202,14 +202,16 @@ h3{margin:16px 0 4px;font-size:15px}
     <div class="card wide">
       <h2>操作与规则</h2>
       <table class="keys">
-        <tr><td>移动鼠标</td><td>瞄准：母球朝鼠标所指的位置击出</td></tr>
+        <tr><td>移动鼠标</td><td>瞄准：母球朝鼠标所指的位置击出（杆后视角下改为左右移动转瞄准角）</td></tr>
         <tr><td>按住左键向后拖动</td><td>蓄力，拖得越远力度越大；松开击球。蓄力时按右键或 <kbd>Esc</kbd> 取消</td></tr>
         <tr><td>按住 <kbd>空格</kbd></td><td>另一种蓄力方式：力度随时间上升，松开击球</td></tr>
         <tr><td><kbd>←</kbd> <kbd>→</kbd>（加 <kbd>Shift</kbd> 更细）</td><td>微调瞄准角度</td></tr>
         <tr><td>左下角白球 / <kbd>W</kbd><kbd>S</kbd><kbd>A</kbd><kbd>D</kbd> <kbd>C</kbd></td><td>杆法：高低杆、左右加塞、回中</td></tr>
         <tr><td>抬杆滑条 / <kbd>Q</kbd> <kbd>E</kbd></td><td>抬起杆尾：配合低杆可跳球，配合加塞可扎杆走弧线</td></tr>
-        <tr><td>右键拖动 / 滚轮 / 中键拖动</td><td>转动视角 / 缩放 / 平移</td></tr>
-        <tr><td><kbd>V</kbd> / <kbd>M</kbd> / <kbd>Esc</kbd></td><td>俯视与斜视切换 / 静音 / 菜单</td></tr>
+        <tr><td><kbd>V</kbd> / <kbd>1</kbd>–<kbd>5</kbd></td><td>切换视角：1 斜视、2 俯视、3 杆后、4 转播、5 纵深</td></tr>
+        <tr><td>右键拖动 / 滚轮 / 中键拖动</td><td>转动视角 / 缩放 / 平移（杆后视角下只能调俯仰与远近，摆放母球时除外）</td></tr>
+        <tr><td>杆后视角</td><td>相机站在母球后方并跟着瞄准方向转：左右移动鼠标转瞄准角（按住 <kbd>Shift</kbd> 更细），向下拖动蓄力</td></tr>
+        <tr><td><kbd>M</kbd> / <kbd>H</kbd> / <kbd>Esc</kbd></td><td>静音 / 帮助 / 菜单</td></tr>
         <tr><td>自由球</td><td>移动鼠标摆放母球，单击确定</td></tr>
       </table>
       <h3>八球</h3>
