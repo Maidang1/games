@@ -190,6 +190,26 @@ export class Hud {
 
   setHint(text) {
     this.el.hint.textContent = text;
+    this.el.hint.parentElement.hidden = !text && document.body.classList.contains('first');
+  }
+
+  setReticle(ok) {
+    $('reticle').hidden = ok == null;
+    $('reticle').classList.toggle('invalid', ok === false);
+  }
+
+  flashTip() {
+    clearTimeout(this.tipTimer);
+    $('cuePanel').classList.add('peek');
+    this.tipTimer = setTimeout(() => $('cuePanel').classList.remove('peek'), 1550);
+  }
+
+  flashPower(power) {
+    const label = $('lastSpeed');
+    label.textContent = '出杆力度  ' + Math.round(power * 100) + '%';
+    label.hidden = false;
+    clearTimeout(this.speedTimer);
+    this.speedTimer = setTimeout(() => label.hidden = true, 1600);
   }
 
   setTip(x, y) {
@@ -253,11 +273,13 @@ export class Hud {
   }
 
   showMenu(canResume = false) {
+    document.body.classList.add('menuOpen');
     this.el.resume.classList.toggle('hidden', !canResume);
     this.el.menu.classList.remove('hidden');
   }
 
   hideMenu() {
+    document.body.classList.remove('menuOpen');
     this.el.menu.classList.add('hidden');
   }
 
@@ -278,6 +300,7 @@ export class Hud {
   toggleHelp(force) {
     this.helpOpen = force === undefined ? !this.helpOpen : force;
     this.el.help.classList.toggle('hidden', !this.helpOpen);
+    document.dispatchEvent(new Event('helpchange'));
   }
 
   setMuted(m) {

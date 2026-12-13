@@ -19,13 +19,14 @@ const CUE_EL_MAX = 1.2;
 const CUE_ZOOM_MIN = 0.4;
 const CUE_ZOOM_MAX = 4;
 
-// 预设视角：V 键循环，数字键 1–5 直接切换
+// 预设视角：V 键循环，数字键 1–6 直接切换
 export const VIEW_PRESETS = [
   { id: 'angled', name: '斜视' },
   { id: 'top', name: '俯视' },
   { id: 'cue', name: '杆后' },
   { id: 'broadcast', name: '转播' },
   { id: 'end', name: '纵深' },
+  { id: 'first', name: '第一人称' },
 ];
 
 export class View {
@@ -43,7 +44,7 @@ export class View {
     scene.background = new THREE.Color(0x0b0d11);
     this.scene = scene;
 
-    addBilliardRoom(scene);
+    this.nearRoom = addBilliardRoom(scene);
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
 
     this.orbit = { az: 0, el: 0.85, dist: 3.4, tx: 0, tz: 0 };
@@ -101,6 +102,11 @@ export class View {
 
   applyPreset(name, snap = false) {
     this.preset = name;
+    this.nearRoom.visible = name === 'first';
+    this.camera.near = name === 'first' ? 0.012 : 0.05;
+    this.camera.fov = name === 'first' ? 62 : 36;
+    this.resize();
+    if (name === 'first') return;
     const g = this.goal;
     if (name === 'cue') {
       // 杆后视角：方位与观察点由跟随目标决定（见 setFollow），这里只给初始值
@@ -162,6 +168,11 @@ export class View {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.preset === 'first') {
+      this.camera.clearViewOffset();
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     // 把画面中心移到 HUD 之间的空白区域正中（底部面板通常比顶栏高）
     const ins = this.getInsets();
     this.camera.setViewOffset(w, h, 0, Math.round((ins.bottom - ins.top) / 2), w, h);
@@ -205,7 +216,19 @@ export class View {
     g.tz = Math.min(HZ, Math.max(-HZ, g.tz));
   }
 
+  setEyes({ x, y, z, yaw, pitch, fov }) {
+    const cam = this.camera;
+    if (cam.fov !== fov) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+    cam.position.set(x, y, z);
+    cam.rotation.set(-pitch, -Math.PI / 2 - yaw, 0, 'YXZ');
+    cam.updateMatrixWorld();
+  }
+
   update(dt) {
+    if (this.preset === 'first') return;
     const o = this.orbit;
     const g = this.goal;
     if (this.preset === 'cue') {

@@ -146,7 +146,9 @@ export class World {
   }
 
   emit(ev) {
-    if (this.recordEvents) this.events.push(ev);
+    if (!this.recordEvents) return;
+    ev.time = this.time; // 固定物理步的起始时刻，供同帧内的撞击声排序
+    this.events.push(ev);
   }
 
   // ---- 主循环 ----

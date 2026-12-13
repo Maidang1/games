@@ -16,6 +16,8 @@ import { CueView, MAX_PULL } from './render/cueStick.js';
 import { Guide } from './render/guide.js';
 import { Sfx } from './audio/sfx.js';
 import { Hud } from './ui/hud.js';
+import { TableControls } from './game/tableControls.js';
+import { PlayerArms } from './render/playerArms.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const PULL_PX = 230; // 拖动这么多像素算满力
@@ -30,8 +32,8 @@ class Game {
       onResume: () => this.resume(),
       onAgain: () => this.startGame(this.lastOptions),
       onMenu: () => this.openMenu(),
-      onTip: (x, y) => this.setTip(x, y),
-      onElev: (deg) => this.setElevation(deg),
+      onTip: (x, y) => { if (this.canAdjust) this.setTip(x, y); },
+      onElev: (deg) => { if (this.canAdjust) this.setElevation(deg); },
       onPracticeSetup: (retry) => this.setupPractice(retry),
       onView: () => this.cycleView(),
       onMute: () => this.toggleMute(),
@@ -62,6 +64,8 @@ class Game {
     this.guide = new Guide();
     this.view.scene.add(this.guide.group);
     this.sfx = new Sfx();
+    this.arms = new PlayerArms(this.view.scene);
+    this.fp = new TableControls(this);
 
     this.aim = { dirX: 1, dirZ: 0, tipX: 0, tipY: 0, elevation: 0, power: 0 };
     this.mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -89,6 +93,15 @@ class Game {
   }
 
   // ------------------------------------------------------------------ 对局流程
+
+  get firstPerson() {
+    return this.view.preset === 'first';
+  }
+
+  get canAdjust() {
+    return !this.inMenu && !this.isAI() && this.match.state === 'aiming' && !this.stroke &&
+      (!this.firstPerson || (!this.fp.stroke.active && !this.fp.shot));
+  }
 
   startGame(opts, background = false) {
     this.lastOptions = opts;
@@ -122,11 +135,14 @@ class Game {
     this.hud.hideResult();
     this.hud.hideMenu();
     this.guide.setPlaceArea(null);
+    this.fp.reset();
+    this.setView('first');
     this.beginTurn();
   }
 
   openMenu() {
     this.inMenu = true;
+    this.fp.release();
     this.cancelCharge();
     this.guide.hide();
     this.cue.hide();
@@ -136,6 +152,10 @@ class Game {
   resume() {
     this.inMenu = false;
     this.hud.hideMenu();
+    if (this.firstPerson) {
+      this.fp.engage();
+      this.fp.hint();
+    }
     this.guideDirty = true;
   }
 
@@ -153,6 +173,7 @@ class Game {
     this.hud.setPower(0);
 
     if (m.state === 'over') {
+      this.fp.release();
       this.guide.hide();
       this.cue.hide();
       const w = m.players[m.rules.winner];
@@ -163,6 +184,7 @@ class Game {
       this.ai = { phase: 'wait', t: 0.7 };
       this.guide.hide();
       this.hud.setHint(`${m.currentPlayer.name} 思考中…`);
+      this.fp.hint();
       return;
     }
     this.ai = null;
@@ -175,6 +197,7 @@ class Game {
     } else {
       this.hud.setHint(this.aimHint());
     }
+    this.fp.hint();
   }
 
   aimHint() {
@@ -185,6 +208,8 @@ class Game {
     if (this.inMenu || this.stroke) return;
     const changed = retry ? this.match.retryPracticeShot() : this.match.repositionPracticeCue();
     if (!changed) return;
+    this.fp.stand();
+    this.hud.setReticle(null);
     this.cancelCharge();
     this.placePreview = null;
     this.balls.cueOverride = null;
@@ -225,6 +250,7 @@ class Game {
   frame = (now) => {
     const dt = Math.min((now - this.last) / 1000, 0.05);
     this.last = now;
+    if (this.firstPerson) this.fp.frame(dt);
     this.view.setFollow(this.followTarget());
     this.view.setOverview(this.match.state === 'placing');
     this.view.update(dt);
@@ -242,7 +268,7 @@ class Game {
 
   update(dt) {
     const m = this.match;
-    if (!this.inMenu) {
+    if (!this.inMenu && !this.hud.helpOpen) {
       if (m.state === 'simulating') {
         this.world.step(dt);
         this.handleEvents();
@@ -258,36 +284,28 @@ class Game {
     }
     this.balls.sync(dt);
     this.updateCue(dt);
+    if (this.firstPerson) this.fp.render();
     this.updateRollSound();
   }
 
   handleEvents() {
     const evs = this.world.events;
     if (!evs.length) return;
-    let strike = 0;
-    let hit = 0;
-    let cush = 0;
-    let table = 0;
+    // 以当前机位的画面左右为准，旋转视角后声像也跟着变化。
+    this.sfx.playEvents(evs, (x, z) => {
+      const screen = this.view.project(x, R, z);
+      return clamp((screen.x / window.innerWidth - 0.5) * 1.4, -0.78, 0.78);
+    });
     for (const e of evs) {
-      if (e.type === 'bb') hit = Math.max(hit, e.speed);
-      else if (e.type === 'cushion') cush = Math.max(cush, e.speed);
-      else if (e.type === 'strike') strike = e.speed;
-      else if (e.type === 'table') table = Math.max(table, e.speed);
-      else if (e.type === 'pocket') {
-        this.balls.pocket(e.ball, this.world.table.pockets[e.pocket]);
-        this.sfx.pocket(e.speed);
-      } else if (e.type === 'offtable') this.balls.offTable(e.ball);
+      if (e.type === 'pocket') this.balls.pocket(e.ball, this.world.table.pockets[e.pocket]);
+      else if (e.type === 'offtable') this.balls.offTable(e.ball);
     }
     evs.length = 0;
-    if (strike) this.sfx.strike(strike);
-    if (hit) this.sfx.ballHit(hit);
-    if (cush) this.sfx.cushion(cush);
-    if (table) this.sfx.table(table);
   }
 
   updateRollSound() {
     let v = 0;
-    if (this.match.state === 'simulating') {
+    if (!this.inMenu && this.match.state === 'simulating') {
       for (const b of this.world.balls) if (b.state === MOVING && !b.airborne) v += b.speed;
     }
     this.sfx.setRoll(clamp(v / 8, 0, 1));
@@ -297,6 +315,10 @@ class Game {
 
   updateHuman(dt) {
     const m = this.match;
+    if (this.firstPerson) {
+      if (m.state === 'placing' && this.fp.phase === 'standing' && this.fp.enabled) this.fp.place();
+      return;
+    }
     if (m.state === 'placing') {
       this.cue.hide();
       this.guide.hide();
@@ -330,6 +352,7 @@ class Game {
   }
 
   rotateAim(delta) {
+    if (this.firstPerson) return this.fp.rotate(delta);
     const c = Math.cos(delta);
     const s = Math.sin(delta);
     const { dirX, dirZ } = this.aim;
@@ -354,6 +377,10 @@ class Game {
     this.aim.tipX = x;
     this.aim.tipY = y;
     this.hud.setTip(x, y);
+    if (this.firstPerson) {
+      this.fp.refresh();
+      this.hud.flashTip();
+    }
     this.guideDirty = true;
   }
 
@@ -366,6 +393,10 @@ class Game {
     deg = clamp(Math.round(deg), 0, 75);
     this.aim.elevation = (deg * Math.PI) / 180;
     this.hud.setElevation(deg);
+    if (this.firstPerson) {
+      this.fp.refresh();
+      this.hud.flashTip();
+    }
     this.guideDirty = true;
   }
 
@@ -391,6 +422,7 @@ class Game {
       return;
     }
     this.balls.cueOverride = null;
+    this.hud.setReticle(null);
     this.guide.setPlaceArea(null);
     this.placePreview = null;
     this.hud.setHint(this.aimHint());
@@ -424,7 +456,7 @@ class Game {
   cancelCharge() {
     this.drag = null;
     this.spaceCharge = false;
-    if (!this.stroke) {
+    if (!this.stroke && !this.isAI()) {
       this.aim.power = 0;
       this.hud.setPower(0);
     }
@@ -496,6 +528,7 @@ class Game {
     if (k < 1) return;
     this.stroke = null;
     this.match.shoot(s.strike);
+    this.handleEvents(); // 皮头触球的这一帧就发声
     this.cueFade = 0.22;
     this.aim.power = 0;
     this.hud.setPower(0);
@@ -512,7 +545,7 @@ class Game {
     const show =
       !this.inMenu &&
       m.state === 'aiming' &&
-      (this.isAI() ? !!this.ai && this.ai.phase === 'aim' : true);
+      (this.isAI() ? !!this.ai && this.ai.phase === 'aim' : !this.firstPerson);
     if (!show) {
       this.cue.hide();
       return;
@@ -525,7 +558,9 @@ class Game {
   refreshGuide() {
     this.guideDirty = false;
     const m = this.match;
-    if (this.inMenu || m.state !== 'aiming' || this.stroke) {
+    if (this.inMenu || m.state !== 'aiming' || this.stroke ||
+        (this.firstPerson && (!this.fp.enabled || this.fp.phase !== 'aiming' ||
+          this.fp.support?.error || !this.keys.has('KeyG')))) {
       this.guide.hide();
       return;
     }
@@ -536,10 +571,10 @@ class Game {
     const strike = computeStrike({
       dirX: a.dirX,
       dirZ: a.dirZ,
-      power: charging ? Math.max(a.power, 0.05) : Math.max(a.power, 0.45),
+      power: this.firstPerson ? 0.45 : charging ? Math.max(a.power, 0.05) : Math.max(a.power, 0.45),
       tipX: a.tipX,
       tipY: a.tipY,
-      elevation: a.elevation,
+      elevation: this.firstPerson ? this.fp.support.elevation : a.elevation,
     });
     // afterTime 从出杆开始计时，母球滚得远时要留足时间，否则撞后路线会被截掉；
     // 撞后两段路线的长度由 afterDist / targetDist 限制
@@ -614,9 +649,24 @@ class Game {
   // ------------------------------------------------------------------ 输入
 
   setView(id) {
+    this.cancelCharge();
+    this.orbiting = null;
+    this.keys.clear();
+    this.fp.stand();
+    this.placePreview = null;
+    this.balls.cueOverride = null;
+    this.guide.setPlaceArea(null);
+    this.hud.setReticle(null);
+    document.body.classList.toggle('first', id === 'first');
+    if (!this.firstPerson || id !== 'first') this.hud.setElevation(Math.round(this.aim.elevation * 180 / Math.PI));
     this.view.applyPreset(id);
+    this.arms.group.visible = this.firstPerson;
+    if (this.firstPerson) this.fp.engage();
+    else this.fp.release();
     this.hud.setView(VIEW_PRESETS.find((p) => p.id === id)?.name || '');
-    if (this.match.state === 'aiming' && !this.isAI()) this.hud.setHint(this.aimHint());
+    if (!this.firstPerson && this.match.state === 'placing') this.hud.setHint('移动鼠标摆放母球，单击确定');
+    else if (!this.firstPerson) this.hud.setHint(this.aimHint());
+    this.fp.hint();
     this.guideDirty = true;
   }
 
@@ -660,6 +710,7 @@ class Game {
       'wheel',
       (e) => {
         e.preventDefault();
+        if (this.firstPerson) return;
         this.view.zoomBy(Math.exp(e.deltaY * 0.0012));
       },
       { passive: false },
@@ -670,6 +721,14 @@ class Game {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.orbiting = null;
+      this.cancelCharge();
+      if (this.firstPerson && !this.inMenu && !this.match.isOver && !this.hud.helpOpen) this.openMenu();
+    });
+    document.addEventListener('helpchange', () => {
+      if (!this.firstPerson || this.inMenu) return;
+      if (this.hud.helpOpen) this.fp.release();
+      else this.fp.engage();
+      this.fp.hint();
     });
     // 按钮 / 滑条用完后立刻失焦，避免空格键误触发按钮
     document.addEventListener('click', () => document.activeElement?.blur?.());
@@ -677,6 +736,7 @@ class Game {
   }
 
   onPointerMove(e) {
+    if (this.firstPerson) return this.fp.move(e);
     this.mouse.x = e.clientX;
     this.mouse.y = e.clientY;
     const o = this.orbiting;
@@ -694,6 +754,7 @@ class Game {
 
   onPointerDown(e) {
     this.sfx.unlock();
+    if (this.firstPerson) return this.fp.down(e);
     this.mouse.x = e.clientX;
     this.mouse.y = e.clientY;
     if (e.button === 2 || e.button === 1) {
@@ -713,12 +774,13 @@ class Game {
       return;
     }
     if (m.state !== 'aiming' || this.stroke) return;
-    this.aimFromMouse();
+    if (this.view.preset !== 'cue') this.aimFromMouse();
     this.drag = { x: e.clientX, y: e.clientY, power: 0 };
     this.canvas.setPointerCapture(e.pointerId);
   }
 
   onPointerUp(e) {
+    if (this.firstPerson) return this.fp.up(e);
     if (this.orbiting && e.button === this.orbiting.button) {
       this.orbiting = null;
       return;
@@ -740,9 +802,33 @@ class Game {
     this.keys.add(e.code);
     this.sfx.unlock();
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+    if (this.hud.helpOpen) {
+      if (e.code === 'Escape' || e.code === 'KeyH') this.hud.toggleHelp(false);
+      return;
+    }
     if (this.inMenu) {
       if (e.code === 'Enter' && !e.repeat) this.startGame({ ...this.hud.menu });
       return;
+    }
+    if (this.match.isOver) return;
+    if (this.firstPerson) {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (this.fp.cursor) this.fp.engage();
+          else this.fp.release();
+          this.fp.hint();
+        }
+        return;
+      }
+      if (e.code === 'Space') return;
+      if (e.code === 'KeyG') {
+        this.guideDirty = true;
+        this.fp.hint();
+        return;
+      }
+      if (['KeyW','KeyA','KeyS','KeyD','KeyC','KeyQ','KeyE'].includes(e.code) &&
+          (!this.canAdjust || !this.fp.enabled || this.fp.phase !== 'aiming')) return;
     }
     switch (e.code) {
       case 'KeyV':
@@ -752,7 +838,8 @@ class Game {
       case 'Digit2':
       case 'Digit3':
       case 'Digit4':
-      case 'Digit5': {
+      case 'Digit5':
+      case 'Digit6': {
         const p = VIEW_PRESETS[Number(e.code.slice(5)) - 1];
         if (p) this.setView(p.id);
         break;
@@ -808,6 +895,10 @@ class Game {
 
   onKeyUp(e) {
     this.keys.delete(e.code);
+    if (this.firstPerson && e.code === 'KeyG') {
+      this.guideDirty = true;
+      this.fp.hint();
+    }
     if (e.code === 'Space' && this.spaceCharge) {
       this.spaceCharge = false;
       if (this.aim.power >= 0.03 && this.match.state === 'aiming') this.startStroke();

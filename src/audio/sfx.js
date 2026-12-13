@@ -1,17 +1,26 @@
-// 合成音效：全部用 Web Audio 现场生成（振荡器 + 滤波噪声），不依赖任何音频文件。
+// 台球实录随单文件游戏内嵌，首次操作时解码一次。来源和剪辑说明见 assets/SOURCES.md。
+import { collectImpacts, impactVoices } from './impacts.js';
+import cueSoft from './assets/cue-soft.wav';
+import cue from './assets/cue.wav';
+import cueHard from './assets/cue-hard.wav';
+import ballSoft from './assets/ball-soft.wav';
+import ball from './assets/ball.wav';
+import ballHard from './assets/ball-hard.wav';
+import rack from './assets/rack.wav';
+import rail from './assets/rail.wav';
+import pocket from './assets/pocket.wav';
 
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const samples = { cueSoft, cue, cueHard, ballSoft, ball, ballHard, rack, rail, pocket };
+const VOLUME = 0.88;
 
 export class Sfx {
   constructor() {
     this.ctx = null;
-    this.master = null;
-    this.noise = null;
-    this.rollGain = null;
     this.muted = false;
+    this.buffers = {};
+    this.lastRack = -Infinity;
   }
 
-  // 浏览器要求由用户手势启动音频上下文
   unlock() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -19,125 +28,134 @@ export class Sfx {
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    let ctx;
     try {
-      ctx = new AC();
+      this.ctx = new AC({ latencyHint: 'interactive' });
     } catch {
       return;
     }
-    this.ctx = ctx;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.ratio.value = 5;
+    const ctx = this.ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.85;
-    this.master.connect(comp);
-    comp.connect(ctx.destination);
+    this.master.gain.value = this.muted ? 0 : VOLUME;
+    this.master.connect(ctx.destination);
 
-    const len = ctx.sampleRate;
-    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = this.noise.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    // 留出单次撞击的起音，只压住密集碰撞叠加的峰值。
+    this.mix = ctx.createDynamicsCompressor();
+    this.mix.threshold.value = -6;
+    this.mix.knee.value = 5;
+    this.mix.ratio.value = 10;
+    this.mix.attack.value = 0.001;
+    this.mix.release.value = 0.09;
+    this.mix.connect(this.master);
 
-    // 球在台呢上滚动的持续沙沙声
+    this.ready = Promise.all(Object.entries(samples).map(async ([key, bytes]) => {
+      try {
+        this.buffers[key] = await ctx.decodeAudioData(bytes.slice().buffer);
+      } catch (error) {
+        console.warn('无法解码台球音效', key, error);
+      }
+    }));
+    this.startRoll();
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : VOLUME, this.ctx.currentTime, 0.002);
+  }
+
+  // 同一渲染帧内也可能有多次碰撞。用物理时间差在音频时钟上排列这些声音。
+  playEvents(events, panAt) {
+    if (!this.ctx || this.muted) return;
+    const impacts = collectImpacts(events);
+    if (!impacts.length) return;
+    const start = this.ctx.currentTime;
+    for (const e of impacts) {
+      if (e.type === 'strike') this.lastRack = -Infinity;
+      // 开球录音已包含第一簇碰撞，跨物理步的余震不要重复播放整段。
+      if (e.type === 'rack') {
+        if (e.time - this.lastRack < 0.04) continue;
+        this.lastRack = e.time;
+      }
+      const when = start + (e.time - impacts[0].time);
+      const pan = panAt(e.x, e.z);
+      const gain = e.type === 'bb' && e.time - this.lastRack < 0.04 ? 0.22 : 1;
+      this.play(e, when, pan, gain);
+    }
+  }
+
+  play(event, when, pan, gain = 1) {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const voices = impactVoices(event);
+    const rate = 0.985 + Math.random() * 0.03;
+    this.ready.then(() => {
+      if (this.muted || ctx.currentTime - when > 0.12) return;
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      panner.connect(this.mix);
+      for (const voice of voices) {
+        const buffer = this.buffers[voice.key];
+        if (!buffer) continue;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.playbackRate.value = rate * (voice.rate ?? 1);
+        const volume = ctx.createGain();
+        volume.gain.value = voice.gain * gain;
+        src.connect(volume).connect(panner);
+        src.start(when);
+      }
+    });
+  }
+
+  // 非法摆位的轻提示，沿用低音量的撞库声。
+  cushion(speed) {
+    if (this.ctx) this.play({ type: 'cushion', speed }, this.ctx.currentTime, 0);
+  }
+
+  startRoll() {
+    const ctx = this.ctx;
+    const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    this.noise = noise;
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     const src = ctx.createBufferSource();
-    src.buffer = this.noise;
+    src.buffer = noise;
     src.loop = true;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 380;
-    bp.Q.value = 0.5;
+    this.rollFilter = ctx.createBiquadFilter();
+    this.rollFilter.type = 'bandpass';
+    this.rollFilter.Q.value = 0.82;
     this.rollGain = ctx.createGain();
     this.rollGain.gain.value = 0;
-    src.connect(bp);
-    bp.connect(this.rollGain);
-    this.rollGain.connect(this.master);
+    src.connect(this.rollFilter).connect(this.rollGain).connect(this.mix);
     src.start();
   }
 
-  setMuted(m) {
-    this.muted = m;
-    if (this.master) this.master.gain.value = m ? 0 : 0.85;
-  }
-
-  tone(type, f0, f1, dur, gain, delay = 0) {
+  // 使用短噪声包络合成脚步、衣物及运杆摩擦，限制高采样率鼠标的发声频率。
+  motion(kind) {
     const ctx = this.ctx;
-    if (!ctx || this.muted || gain < 0.0005) return;
-    const t = ctx.currentTime + delay;
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.002);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g);
-    g.connect(this.master);
-    o.start(t);
-    o.stop(t + dur + 0.03);
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    if (kind === 'slide' && now < this.nextSlide) return;
+    if (kind === 'slide') this.nextSlide = now + 0.07;
+    const [hz, volume, duration] = kind === 'step' ? [112, 0.32, 0.14]
+      : kind === 'cloth' ? [1040, 0.04, 0.32] : [1850, 0.013, 0.095];
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = hz * (0.93 + 0.14 * Math.random());
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(volume, now + duration * 0.17);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    source.connect(band).connect(gain).connect(this.mix);
+    source.start(now, Math.random(), duration);
   }
 
-  burst(filter, freq, q, dur, gain, delay = 0) {
-    const ctx = this.ctx;
-    if (!ctx || this.muted || gain < 0.0005) return;
-    const t = ctx.currentTime + delay;
-    const s = ctx.createBufferSource();
-    s.buffer = this.noise;
-    const f = ctx.createBiquadFilter();
-    f.type = filter;
-    f.frequency.value = freq;
-    f.Q.value = q;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f);
-    f.connect(g);
-    g.connect(this.master);
-    s.start(t, Math.random() * 0.6, dur + 0.05);
-  }
-
-  // 皮头击打母球
-  strike(speed) {
-    const g = clamp(speed / 8, 0.08, 1);
-    this.tone('triangle', 640, 380, 0.05, 0.5 * g);
-    this.burst('bandpass', 2300, 1.2, 0.035, 0.55 * g);
-  }
-
-  // 球与球相撞：清脆的“啪”
-  ballHit(speed) {
-    const g = Math.pow(clamp(speed / 5, 0.02, 1), 0.75);
-    const f = 2000 + Math.random() * 500;
-    this.tone('sine', f, f * 0.96, 0.055, 0.6 * g);
-    this.tone('sine', f * 1.52, f * 1.5, 0.03, 0.3 * g);
-    this.burst('highpass', 3600, 0.7, 0.012, 0.5 * g);
-  }
-
-  // 球撞库：低沉的“咚”
-  cushion(speed) {
-    const g = Math.pow(clamp(speed / 4, 0.03, 1), 0.8);
-    this.tone('sine', 150, 72, 0.13, 0.75 * g);
-    this.burst('lowpass', 620, 0.7, 0.07, 0.5 * g);
-  }
-
-  // 落袋：闷响 + 袋口里滚动的两下
-  pocket(speed) {
-    const g = clamp(0.4 + speed / 6, 0.4, 1);
-    this.tone('sine', 115, 52, 0.22, 0.6 * g);
-    this.burst('bandpass', 1300, 2, 0.05, 0.5 * g, 0.05);
-    this.burst('bandpass', 900, 2, 0.07, 0.35 * g, 0.14);
-  }
-
-  // 球落在石板上（跳球）
-  table(speed) {
-    const g = clamp(speed / 3, 0.05, 1);
-    this.tone('sine', 190, 90, 0.09, 0.5 * g);
-    this.burst('lowpass', 900, 0.7, 0.04, 0.3 * g);
-  }
-
-  // 滚动声随场上球速变化
   setRoll(level) {
-    if (!this.rollGain) return;
-    this.rollGain.gain.setTargetAtTime(clamp(level, 0, 1) * 0.11, this.ctx.currentTime, 0.06);
+    if (!this.ctx || this.rollLevel === level) return;
+    this.rollLevel = level;
+    const now = this.ctx.currentTime;
+    this.rollFilter.frequency.setTargetAtTime(135 + 225 * level, now, 0.055);
+    this.rollGain.gain.setTargetAtTime(0.032 * level, now, 0.045);
   }
 }

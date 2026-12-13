@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BALL_RADIUS as R } from '../physics/constants.js';
 import { MOVING, POCKETED, OFF_TABLE } from '../physics/world.js';
 import { makeBallTexture } from './textures.js';
+import { createBallFinish } from './ballFinish.js';
 
 const DROP_TIME = 0.3;
 const OFF_TIME = 0.7;
@@ -14,13 +15,15 @@ function createContactShadows() {
   canvas.width = canvas.height = 64;
   const ctx = canvas.getContext('2d');
   const shade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  shade.addColorStop(0, 'rgba(0, 0, 0, 0.82)');
-  shade.addColorStop(0.33, 'rgba(0, 0, 0, 0.52)');
-  shade.addColorStop(0.72, 'rgba(0, 0, 0, 0.13)');
+  shade.addColorStop(0, 'rgba(0, 0, 0, 0.98)');
+  shade.addColorStop(0.12, 'rgba(0, 0, 0, 0.9)');
+  shade.addColorStop(0.29, 'rgba(0, 0, 0, 0.61)');
+  shade.addColorStop(0.49, 'rgba(0, 0, 0, 0.32)');
+  shade.addColorStop(0.74, 'rgba(0, 0, 0, 0.08)');
   shade.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, 64, 64);
-  const geo = new THREE.PlaneGeometry(R * 2.65, R * 2.65);
+  const geo = new THREE.PlaneGeometry(R * 3.45, R * 3.45);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
@@ -37,6 +40,7 @@ export class BallView {
     this.scene = scene;
     this.geo = new THREE.SphereGeometry(R, 48, 32);
     this.meshes = [];
+    this.finish = createBallFinish();
     this.contacts = createContactShadows();
     this.contactMatrix = new THREE.Matrix4();
     scene.add(this.contacts);
@@ -58,15 +62,7 @@ export class BallView {
     this.cueOverride = null;
     this.meshes = world.balls.map((b, i) => {
       if (!this.textures.has(b.number)) this.textures.set(b.number, makeBallTexture(b.number));
-      const mat = new THREE.MeshPhysicalMaterial({
-        map: this.textures.get(b.number),
-        roughness: 0.2,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.105,
-        ior: 1.53,
-        metalness: 0.0,
-        envMapIntensity: 1.0,
-      });
+      const mat = this.finish.material(this.textures.get(b.number));
       const mesh = new THREE.Mesh(this.geo, mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -174,6 +170,7 @@ export class BallView {
       cueMesh.material.opacity = 1;
     }
 
+    this.finish.sync(this.meshes, balls);
     let count = 0;
     for (const mesh of this.meshes) {
       const { x, y, z } = mesh.position;
